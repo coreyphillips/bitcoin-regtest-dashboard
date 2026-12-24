@@ -17,6 +17,10 @@ A self-contained development tool for interacting with Bitcoin Core in regtest m
 - **Block Explorer**: Browse recent blocks and lookup by height/hash
 - **Raw Transactions**: Decode, broadcast, and test raw transactions
 - **RPC Console**: Execute any Bitcoin Core RPC command directly
+- **Time Travel**: Move the node's clock forward to test timelocks and expiries
+- **Fee Pressure**: Fill the mempool at a chosen fee rate to see how a wallet copes with congestion
+- **Packages**: Submit parent and child transactions together to test child-pays-for-parent
+- **Live Events**: Follow blocks, reorgs and mempool transactions as they happen
 - **Live Logs**: Tail Bitcoin Core and dashboard logs in the browser or over the API
 - **HTTP API**: Documented, OpenAPI-described API for driving regtest from your own apps and agents
 
@@ -106,6 +110,7 @@ sudo reboot
 | `LOG_RPC` | `true` | Log every RPC call to stdout |
 | `FAUCET_MAX_BOOTSTRAP_BLOCKS` | `600` | Cap on how many blocks the faucet may auto-mine |
 | `REORG_MAX_DEPTH` | `100` | Cap on reorg depth |
+| `BITCOIN_ZMQ_SEQUENCE` | `tcp://<rpc host>:28334` | Bitcoin Core's `zmqpubsequence` endpoint, which feeds `/api/events` |
 
 See [API.md](API.md) for the rest.
 
@@ -144,6 +149,8 @@ rpcpassword=your_pass
 disablewallet=0
 txindex=1
 fallbackfee=0.00001
+# Feeds /api/events
+zmqpubsequence=tcp://0.0.0.0:28334
 ```
 
 ## Usage
@@ -205,6 +212,19 @@ curl -sX POST http://localhost:3000/api/chain/reorg \
 
 # Block until something happens, instead of writing a polling loop
 curl -s "http://localhost:3000/api/wait/tx/<txid>?confirmations=1&timeout=30"
+
+# Follow blocks, reorgs and mempool transactions live
+curl -sN "http://localhost:3000/api/events"
+
+# Jump a week ahead and mine, so timelocks mature
+curl -sX POST http://localhost:3000/api/time \
+  -H 'Content-Type: application/json' \
+  -d '{"advanceSeconds":604800,"mine":6}'
+
+# Fill 2 blocks at 50 sat/vB, so cheaper transactions have to wait
+curl -sX POST http://localhost:3000/api/mempool/pressure \
+  -H 'Content-Type: application/json' \
+  -d '{"feeRate":50,"blocks":2}'
 
 # Read Bitcoin Core's logs without shelling into the host
 curl -s "http://localhost:3000/api/logs/bitcoind?lines=100&filter=UpdateTip"
@@ -355,7 +375,8 @@ including `POST /api/rpc` for arbitrary RPC methods.
 backend/
   server.js          wiring, plus the Bitcoin Core proxy routes
   lib/               config, RPC clients, auth, log buffers and tailing, SSE, mining
-  routes/            meta (index, spec, connection), logs, test driver
+  routes/            meta (index, spec, connection), logs, test driver, events,
+                     simulate (time travel, fee pressure, packages)
   lib/operations.js  the endpoint catalogue: the source of truth for the OpenAPI
                      spec, the /api index and the dashboard's API tab
   scripts/           check-openapi.js (drift check), smoke.js (end to end test)

@@ -18,7 +18,18 @@ services:
       - |
         # Remove ready flag from previous run to ensure fresh permission setup
         rm -f /data/.bitcoin/regtest/.ready
-        bitcoind -regtest \
+        # Time travel (POST /api/time) can leave the chain ahead of the real clock, and
+        # bitcoind refuses to start more than 2 hours behind its own chain. The loop
+        # below records the newest block time, so start with the clock moved there.
+        TIP_TIME_FILE=/data/.bitcoin/regtest/.tip_time
+        save_tip_time() {
+          TIP_TIME=$$(bitcoin-cli -regtest -rpcclienttimeout=5 -rpccookiefile=/data/.bitcoin/regtest/.cookie getblockchaininfo 2>/dev/null | sed -n 's/^  "time": \([0-9]*\).*/\1/p')
+          [ -n "$$TIP_TIME" ] && echo "$$TIP_TIME" > $$TIP_TIME_FILE.$$1 && mv $$TIP_TIME_FILE.$$1 $$TIP_TIME_FILE
+        }
+        MOCKTIME_ARG=""
+        TIP_TIME=$$(cat $$TIP_TIME_FILE 2>/dev/null || echo 0)
+        [ "$$TIP_TIME" -gt $$(($$(date +%s) + 3600)) ] 2>/dev/null && MOCKTIME_ARG="-mocktime=$$TIP_TIME"
+        bitcoind -regtest $$MOCKTIME_ARG \
           -server=1 \
           -rpcbind=0.0.0.0 \
           -rpcallowip=0.0.0.0/0 \
@@ -27,11 +38,12 @@ services:
           -fallbackfee=0.00001 \
           -disablewallet=0 \
           -zmqpubrawblock=tcp://0.0.0.0:28332 \
-          -zmqpubrawtx=tcp://0.0.0.0:28333 &
+          -zmqpubrawtx=tcp://0.0.0.0:28333 \
+          -zmqpubsequence=tcp://0.0.0.0:28334 &
         BITCOIND_PID=$$!
         # Docker signals this shell, not bitcoind. Pass it on, otherwise bitcoind is
         # killed before it saves the chain and recent blocks are lost on restart.
-        trap 'kill -TERM $$BITCOIND_PID 2>/dev/null' TERM INT
+        trap 'save_tip_time trap; kill -TERM $$BITCOIND_PID 2>/dev/null' TERM INT
         # Wait for cookie file and make directory + file readable
         while [ ! -f /data/.bitcoin/regtest/.cookie ]; do sleep 1; done
         chmod 755 /data/.bitcoin/regtest
@@ -49,6 +61,7 @@ services:
           chmod 755 /data/.bitcoin/regtest 2>/dev/null
           chmod 644 /data/.bitcoin/regtest/.cookie 2>/dev/null
           chmod 644 /data/.bitcoin/regtest/debug.log 2>/dev/null
+          save_tip_time loop
           sleep 5
         done &
         # Keep container running by waiting on bitcoind
@@ -64,6 +77,7 @@ services:
       - "18444"   # P2P
       - "28332"   # ZMQ blocks
       - "28333"   # ZMQ transactions
+      - "28334"   # ZMQ sequence (feeds /api/events)
     networks:
       - regtest_network
     healthcheck:
@@ -111,6 +125,7 @@ services:
       BITCOIN_P2P_PORT: 18444
       BITCOIN_ZMQ_RAWBLOCK: tcp://bitcoin:28332
       BITCOIN_ZMQ_RAWTX: tcp://bitcoin:28333
+      BITCOIN_ZMQ_SEQUENCE: tcp://bitcoin:28334
       # Leave empty to keep the API open. Set a value to require
       # "Authorization: Bearer <token>" on /api (health and the OpenAPI spec
       # stay reachable so clients can discover that a token is needed).

@@ -160,6 +160,9 @@ function buildLlmsTxt({ baseUrl, authRequired }) {
   lines.push('- The wait endpoints answer 200 whether or not the condition was met. Check "satisfied" and "timedOut".');
   lines.push('- POST /api/chain/reorg with includeMempool=false mines EMPTY blocks. That is the only way disconnected transactions stay unconfirmed.');
   lines.push("- bitcoind's RPC port is not published to the host. Use POST /api/rpc to reach any RPC method.");
+  lines.push('- GET /api/events streams blocks, reorgs and mempool transactions, instead of polling or chaining wait calls.');
+  lines.push('- POST /api/time freezes the clock at the new time. Timelocks use the median of the last 11 blocks, so pass mine: 6.');
+  lines.push('- Under fee pressure the faucet does not confirm unless its feeRate beats the filler.');
   lines.push('- Log filters search only the tail window that was read; the response reports scannedLines and truncatedHead.');
   lines.push('');
 

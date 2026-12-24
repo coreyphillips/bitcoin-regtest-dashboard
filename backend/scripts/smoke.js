@@ -52,6 +52,47 @@ async function expectOk(method, path, body) {
   return r.json;
 }
 
+// A small server-sent events reader. next() resolves with the first event, past
+// or future, that matches and has not been skipped over already.
+async function openEvents(query) {
+  const controller = new AbortController();
+  const res = await fetch(`${BASE}/api/events${query}`, { headers: headers(), signal: controller.signal });
+  assert(res.status === 200, `event stream answered ${res.status}`);
+  const events = [];
+  let wake = () => {};
+  (async () => {
+    let buffer = '';
+    const decoder = new TextDecoder();
+    for await (const chunk of res.body) {
+      buffer += decoder.decode(chunk, { stream: true });
+      let end;
+      while ((end = buffer.indexOf('\n\n')) !== -1) {
+        const block = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const event = (block.match(/^event: (.*)$/m) || [])[1];
+        const data = (block.match(/^data: (.*)$/m) || [])[1];
+        if (event) events.push({ event, data: JSON.parse(data) });
+      }
+      wake();
+    }
+  })().catch(() => {});
+  return {
+    async next(match, timeoutMs = 10000) {
+      const deadline = Date.now() + timeoutMs;
+      for (;;) {
+        while (events.length) {
+          const e = events.shift();
+          if (match(e)) return e;
+        }
+        const left = deadline - Date.now();
+        assert(left > 0, 'timed out waiting for an event');
+        await new Promise((resolve) => { wake = resolve; setTimeout(resolve, left); });
+      }
+    },
+    close() { controller.abort(); }
+  };
+}
+
 (async () => {
   console.log(`Smoke testing ${BASE}${TOKEN ? ' (with token)' : ''}\n`);
 
@@ -230,6 +271,83 @@ async function expectOk(method, path, body) {
     });
     await check('POST /api/chain/reorg rejects depth beyond the chain', async () => {
       const r = await call('POST', '/api/chain/reorg', { depth: 999999 });
+      assert(r.status === 400, `expected 400, got ${r.status}`);
+    });
+
+    console.log('\nEvents');
+    await check('GET /api/events streams mempool, block and reorg events', async () => {
+      const stream = await openEvents('');
+      try {
+        await stream.next((e) => e.event === 'ready');
+        const to = await expectOk('POST', '/api/wallet/newaddress', {});
+        const sent = await expectOk('POST', '/api/wallet/send', { address: to.address, amount: 0.001 });
+        await stream.next((e) => e.event === 'tx' && e.data.txid === sent.txid);
+        const mined = await expectOk('POST', '/api/mine', { blocks: 1 });
+        const block = await stream.next((e) => e.event === 'block' && e.data.hash === mined.hashes[0]);
+        assert(block.data.txids.includes(sent.txid), 'the block event does not list the transaction');
+        await expectOk('POST', '/api/chain/reorg', { depth: 2, extra: 1 });
+        const reorg = await stream.next((e) => e.event === 'reorg');
+        assert(reorg.data.depth === 2, `expected depth 2, got ${reorg.data.depth}`);
+        assert(reorg.data.oldTip.hash === mined.hashes[0], 'wrong old tip');
+      } finally {
+        stream.close();
+      }
+    });
+    await check('GET /api/events rejects an unknown type', async () => {
+      const r = await call('GET', '/api/events?types=nope');
+      assert(r.status === 400, `expected 400, got ${r.status}`);
+    });
+
+    console.log('\nTime travel');
+    await check('POST /api/time moves the clock and /api/time/reset restores it', async () => {
+      const before = await expectOk('GET', '/api/time');
+      if (Math.abs(before.offsetSeconds) > 600) {
+        console.log('       note: the clock is already moved, leaving it alone');
+        return;
+      }
+      const moved = await expectOk('POST', '/api/time', { advanceSeconds: 3600 });
+      assert(moved.nodeTime >= before.nodeTime + 3600, 'the clock did not move');
+      const reset = await expectOk('POST', '/api/time/reset');
+      assert(Math.abs(reset.offsetSeconds) < 600, `still ${reset.offsetSeconds}s off after a reset`);
+    });
+    await check('POST /api/time refuses to go backwards', async () => {
+      const r = await call('POST', '/api/time', { to: 1500000000 });
+      assert(r.status === 400, `expected 400, got ${r.status}`);
+    });
+
+    console.log('\nPackages and fee pressure');
+    await check('POST /api/transaction/submitpackage lets a child pay for a zero fee parent', async () => {
+      const rpc = async (method, params) => (await expectOk('POST', '/api/rpc', { method, params })).result;
+      const { address } = await expectOk('POST', '/api/wallet/newaddress', {});
+      const coin = await expectOk('POST', '/api/faucet', { address, amount: 0.01 });
+      // Version 3 (TRUC) transactions may pay no fee when a child covers them.
+      const parentRaw = await rpc('createrawtransaction', [[{ txid: coin.txid, vout: coin.vout }], [{ [address]: 0.01 }], 0, true, 3]);
+      const parent = await expectOk('POST', '/api/transaction/sign', { hex: parentRaw });
+      const decoded = await rpc('decoderawtransaction', [parent.hex]);
+      const childRaw = await rpc('createrawtransaction', [[{ txid: decoded.txid, vout: 0 }], [{ [address]: 0.0099 }], 0, true, 3]);
+      const child = await rpc('signrawtransactionwithwallet', [childRaw, [{
+        txid: decoded.txid, vout: 0, scriptPubKey: decoded.vout[0].scriptPubKey.hex, amount: 0.01
+      }]]);
+      const alone = await expectOk('POST', '/api/transaction/testmempoolaccept', { rawtxs: [parent.hex] });
+      assert(alone[0].allowed === false, 'the parent should be refused on its own');
+      const r = await expectOk('POST', '/api/transaction/submitpackage', { rawtxs: [parent.hex, child.hex] });
+      assert(r.success === true, `package refused: ${JSON.stringify(r).slice(0, 300)}`);
+    });
+    await check('POST /api/transaction/submitpackage rejects an empty package', async () => {
+      const r = await call('POST', '/api/transaction/submitpackage', { rawtxs: [] });
+      assert(r.status === 400, `expected 400, got ${r.status}`);
+    });
+    await check('POST /api/mempool/pressure delays a cheaper transaction', async () => {
+      const p = await expectOk('POST', '/api/mempool/pressure', { feeRate: 20, blocks: 1 });
+      const { address } = await expectOk('POST', '/api/wallet/newaddress', {});
+      const cheap = await expectOk('POST', '/api/faucet', { address, amount: 0.001, feeRate: 2, confirmations: 1, bootstrap: false });
+      assert(cheap.confirmations === 0, 'the cheap transaction was mined ahead of the filler');
+      await expectOk('POST', '/api/mine', { blocks: p.blocks });
+      const w = await expectOk('GET', `/api/wait/tx/${cheap.txid}?timeout=2`);
+      assert(w.satisfied, 'the cheap transaction should confirm once the filler is mined');
+    });
+    await check('POST /api/mempool/pressure rejects a missing fee rate', async () => {
+      const r = await call('POST', '/api/mempool/pressure', {});
       assert(r.status === 400, `expected 400, got ${r.status}`);
     });
   }

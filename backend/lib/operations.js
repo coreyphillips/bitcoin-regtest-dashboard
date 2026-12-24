@@ -76,6 +76,35 @@ module.exports = [
     params: { txid: str('Transaction id') },
     query: { timeout: int('Seconds to wait', { default: 30 }) },
     curl: 'curl -s "{{base}}/api/wait/mempool/<txid>?timeout=30"' },
+  { id: 'events', method: 'get', path: '/api/events', tag: 'Test Driver',
+    summary: 'Follow blocks, reorgs and mempool transactions live over server-sent events',
+    description: 'Starts with a ready event. A resync event means notifications were missed, so read the current state again. Events are not replayed after a reconnect. Use ?access_token= for auth here, because EventSource cannot set request headers.',
+    query: { types: str('Comma-separated subset of block, block_disconnected, reorg, tx, tx_removed. All when omitted.') },
+    curl: 'curl -sN "{{base}}/api/events?types=block,reorg"' },
+  { id: 'getTime', method: 'get', path: '/api/time', tag: 'Test Driver',
+    summary: "The node's clock, the median time past, and the offset from real time",
+    curl: 'curl -s {{base}}/api/time' },
+  { id: 'setTime', method: 'post', path: '/api/time', tag: 'Test Driver',
+    summary: "Move the node's clock forward to test timelocks and expiries",
+    description: 'The clock is then frozen until it is moved again or reset. Timelocks compare against the median time of the last 11 blocks, so pass mine: 6 to make it catch up. Regtest only.',
+    body: B({
+      advanceSeconds: int('Seconds to move forward. Pass this or to.', { minimum: 1 }),
+      to: int('Unix timestamp to move to. Pass this or advanceSeconds.'),
+      mine: int('Blocks to mine at the new time', { default: 0, maximum: 100 })
+    }),
+    curl: 'curl -sX POST {{base}}/api/time -H \'Content-Type: application/json\' -d \'{"advanceSeconds":86400,"mine":6}\'' },
+  { id: 'resetTime', method: 'post', path: '/api/time/reset', tag: 'Test Driver',
+    summary: 'Return the node to the real time',
+    description: 'Answers 409 when the chain is more than 2 hours ahead of the real time, because the node could not mine another block. Reorg the future blocks away first.',
+    curl: 'curl -sX POST {{base}}/api/time/reset' },
+  { id: 'feePressure', method: 'post', path: '/api/mempool/pressure', tag: 'Test Driver',
+    summary: 'Fill the mempool with transactions at a chosen fee rate',
+    description: 'Transactions paying less than feeRate then have to wait for that many blocks. Mines one block first to fund the filler, containing nothing else. The fees come from the wallet, which mines when it is short. Regtest only.',
+    body: B({
+      feeRate: num('Fee rate to compete with, in sat/vB', { minimum: 5, maximum: 1000 }),
+      blocks: int('How many blocks to fill', { default: 1, maximum: 5 })
+    }, ['feeRate']),
+    curl: 'curl -sX POST {{base}}/api/mempool/pressure -H \'Content-Type: application/json\' -d \'{"feeRate":50,"blocks":2}\'' },
 
   // -------------------------------------------------------------------------
   { id: 'logSources', method: 'get', path: '/api/logs/sources', tag: 'Logs',
@@ -224,6 +253,15 @@ module.exports = [
     body: B({ hex: str('Raw transaction hex'), maxFeeRate: num('Maximum fee rate, 0 to disable the check') }, ['hex']) },
   { id: 'txTestMempoolAccept', method: 'post', path: '/api/transaction/testmempoolaccept', tag: 'Transactions', summary: 'Dry-run mempool acceptance',
     body: B({ rawtxs: { type: 'array', items: { type: 'string' } }, maxFeeRate: num('Maximum fee rate') }, ['rawtxs']) },
+  { id: 'txSubmitPackage', method: 'post', path: '/api/transaction/submitpackage', tag: 'Transactions',
+    summary: 'Submit parent and child transactions together, so the child can pay for its parents',
+    description: 'Check success in the response: Bitcoin Core answers normally even when it refuses the package.',
+    body: B({
+      rawtxs: { type: 'array', items: { type: 'string' }, description: 'Raw transaction hex, parents first and the child last' },
+      maxFeeRate: num('Maximum fee rate in BTC/kvB, 0 to disable the check'),
+      maxBurnAmount: num('Maximum BTC in provably unspendable outputs')
+    }, ['rawtxs']),
+    curl: 'curl -sX POST {{base}}/api/transaction/submitpackage -H \'Content-Type: application/json\' -d \'{"rawtxs":["<parent hex>","<child hex>"]}\'' },
   { id: 'txBumpFee', method: 'post', path: '/api/transaction/bumpfee', tag: 'Transactions', summary: 'Replace a transaction with a higher fee (RBF)',
     body: B({ txid: str('Transaction to replace'), options: { type: 'object' } }, ['txid']) },
   { id: 'txCancel', method: 'post', path: '/api/transaction/cancel', tag: 'Transactions', summary: 'Cancel an unconfirmed transaction by replacing it with a self-send',
