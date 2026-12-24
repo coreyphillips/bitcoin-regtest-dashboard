@@ -63,7 +63,7 @@ function getRpcCredentials() {
  * @param {string} method
  * @param {Array} params
  * @param {boolean} useWallet  route to /wallet/<name> instead of /
- * @param {{quiet?: boolean, timeoutMs?: number, wallet?: string}} opts
+ * @param {{quiet?: boolean, record?: boolean, timeoutMs?: number, wallet?: string}} opts
  *
  * `opts` is a 4th positional parameter so every existing call site keeps
  * working unchanged. Rejections carry `.rpcCode` (the JSON-RPC error code) in
@@ -101,7 +101,7 @@ async function bitcoinRPC(method, params = [], useWallet = false, opts = {}) {
     };
 
     const finish = (err, result) => {
-      logbuffer.recordRpc({
+      if (opts.record !== false) logbuffer.recordRpc({
         method,
         params: summarizeParams(params),
         useWallet,
@@ -117,6 +117,16 @@ async function bitcoinRPC(method, params = [], useWallet = false, opts = {}) {
       let data = '';
       res.on('data', (chunk) => data += chunk);
       res.on('end', () => {
+        // bitcoind writes a new cookie when it restarts. Pick it up right away
+        // rather than failing until the next periodic refresh.
+        if (res.statusCode === 401 && !opts.retried) {
+          const previous = RPC_PASS;
+          readCookieFile();
+          if (RPC_PASS !== previous) {
+            resolve(bitcoinRPC(method, params, useWallet, { ...opts, retried: true }));
+            return;
+          }
+        }
         if (cfg.LOG_RPC && !quiet) {
           console.log(`RPC Response for ${method}: ${data.substring(0, 200)}`);
         }

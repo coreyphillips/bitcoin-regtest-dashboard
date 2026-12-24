@@ -1608,6 +1608,36 @@
         <div id="autoMineStatus" class="empty-state" style="margin-top: 16px;">Not running</div>
         <div id="autoMineResult" class="result-box" style="display:none;"></div>
       </div>
+
+      <div class="card regtest-only" id="timeTravelCard">
+        <h2>Time Travel</h2>
+        <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 16px;">
+          Move the node's clock forward to test timelocks and expiries. The clock then stays at that moment until you move or reset it.
+        </p>
+        <div class="inline-form">
+          <div class="form-group">
+            <label>Move Forward By</label>
+            <input type="number" id="timeAmount" value="1" min="1">
+          </div>
+          <div class="form-group">
+            <label>Unit</label>
+            <select id="timeUnit">
+              <option value="60">Minutes</option>
+              <option value="3600">Hours</option>
+              <option value="86400" selected>Days</option>
+              <option value="604800">Weeks</option>
+            </select>
+          </div>
+          <button class="btn btn-primary" onclick="advanceTime()">Move Clock</button>
+          <button class="btn btn-secondary" onclick="resetTime()">Back to Real Time</button>
+        </div>
+        <div class="checkbox-group" style="margin-top: 12px;">
+          <input type="checkbox" id="timeMine" checked>
+          <label for="timeMine">Mine 6 blocks so timelocks see the new time</label>
+        </div>
+        <div id="timeStatus" class="empty-state" style="margin-top: 16px;">Loading...</div>
+        <div id="timeResult" class="result-box" style="display:none;"></div>
+      </div>
     </div>
 
     <!-- Wallet Tab -->
@@ -1703,6 +1733,25 @@
 
     <!-- Mempool Tab -->
     <div class="tab-content" id="tab-mempool">
+      <div class="card regtest-only" id="feePressureCard">
+        <h2>Fee Pressure</h2>
+        <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 16px;">
+          Fill the mempool with transactions at a chosen fee rate. Anything paying less has to wait for that many blocks. This mines one block first, and your wallet pays the fees.
+        </p>
+        <div class="inline-form">
+          <div class="form-group">
+            <label>Fee Rate (sat/vB)</label>
+            <input type="number" id="pressureFeeRate" value="50" min="5" max="1000">
+          </div>
+          <div class="form-group">
+            <label>Blocks to Fill</label>
+            <input type="number" id="pressureBlocks" value="1" min="1" max="5">
+          </div>
+          <button class="btn btn-primary" id="pressureBtn" onclick="applyFeePressure()">Fill Mempool</button>
+        </div>
+        <div id="pressureResult" class="result-box" style="display:none;"></div>
+      </div>
+
       <div class="card">
         <h2>Mempool Info</h2>
         <div id="mempoolInfo">
@@ -1916,6 +1965,16 @@
         <button class="btn btn-secondary" onclick="testMempoolAccept()">Test Accept</button>
         <div id="testMempoolResult" class="result-box" style="display:none;"></div>
       </div>
+
+      <div class="card">
+        <h2>Submit Package</h2>
+        <div class="form-group">
+          <label>Raw Transactions (one hex per line, parents first and the child last)</label>
+          <textarea id="packageTxs" placeholder="Parent hex...&#10;Child hex..."></textarea>
+        </div>
+        <button class="btn btn-primary" onclick="submitPackage()">Submit Package</button>
+        <div id="packageResult" class="result-box" style="display:none;"></div>
+      </div>
     </div>
 
     <!-- RPC Console Tab -->
@@ -2035,6 +2094,15 @@
       </div>
 
       <div class="card">
+        <h2>Live Events</h2>
+        <p style="color: var(--text-secondary); margin-bottom: 16px;">
+          Blocks, reorgs and mempool transactions as they happen. Your own apps can follow the same feed at <code>/api/events</code>.
+          <span id="eventStatusBadge" class="badge badge-warning" style="margin-left: 12px;">idle</span>
+        </p>
+        <div id="eventOutput" class="result-box log-pane"></div>
+      </div>
+
+      <div class="card">
         <h2>Bitcoin Core Debug Categories</h2>
         <p style="color: var(--text-secondary); margin-bottom: 16px;">
           Turn bitcoind logging categories on or off while it runs. Useful before reproducing a bug.
@@ -2151,7 +2219,7 @@
         tab.classList.add('active');
         document.getElementById('tab-' + tab.dataset.tab).classList.add('active');
         // Only stream logs while the Logs tab is actually on screen.
-        if (tab.dataset.tab === 'logs') { startLogStream(); loadDebugCategories(); } else stopLogStream();
+        if (tab.dataset.tab === 'logs') { startLogStream(); startEventStream(); loadDebugCategories(); } else { stopLogStream(); stopEventStream(); }
         if (tab.dataset.tab === 'api') loadApiTab();
       });
     });
@@ -3840,6 +3908,7 @@
       refreshAll();
       // Reflect an auto-mine job that may already be running on the server
       refreshAutoMineStatus();
+      refreshTimeStatus();
       // Auto-refresh every 10 seconds
       setInterval(refreshStats, 10000);
       setInterval(checkConnection, 30000);
@@ -4245,12 +4314,159 @@
       }
     }
 
-    window.addEventListener('beforeunload', stopLogStream);
+    // =======================================================================
+    // Time travel
+    // =======================================================================
+    function renderTimeStatus(t) {
+      const el = document.getElementById('timeStatus');
+      const offset = t.offsetSeconds;
+      let text = 'Node time: ' + new Date(t.nodeTime * 1000).toLocaleString();
+      // Mining many blocks quickly nudges block times ahead by itself, so small offsets are normal.
+      if (offset > 600) {
+        const days = Math.floor(offset / 86400);
+        const hours = Math.floor((offset % 86400) / 3600);
+        const minutes = Math.floor((offset % 3600) / 60);
+        text += ' (' + [days && days + 'd', hours && hours + 'h', minutes && minutes + 'm'].filter(Boolean).join(' ') + ' ahead of real time)';
+      }
+      el.textContent = text;
+    }
+
+    async function refreshTimeStatus() {
+      try {
+        renderTimeStatus(await api('/time'));
+      } catch (e) {
+        document.getElementById('timeStatus').textContent = 'Clock unavailable: ' + e.message;
+      }
+    }
+
+    async function advanceTime() {
+      const amount = parseInt(document.getElementById('timeAmount').value, 10);
+      const unit = parseInt(document.getElementById('timeUnit').value, 10);
+      const mine = document.getElementById('timeMine').checked ? 6 : 0;
+      try {
+        const result = await api('/time', {
+          method: 'POST',
+          body: JSON.stringify({ advanceSeconds: amount * unit, mine })
+        });
+        showResult('timeResult', 'Clock moved.' + (mine ? ' Mined 6 blocks at the new time.' : ' Timelocks will not see the new time until you mine 6 blocks.'));
+        renderTimeStatus(result);
+        refreshAll();
+      } catch (e) {
+        showResult('timeResult', e.message, true);
+      }
+    }
+
+    async function resetTime() {
+      try {
+        renderTimeStatus(await api('/time/reset', { method: 'POST' }));
+        showResult('timeResult', 'The node is back on the real time.');
+      } catch (e) {
+        showResult('timeResult', e.message + '. Reorg those blocks away first, under Danger Zone in the RPC Console tab.', true);
+      }
+    }
+
+    // =======================================================================
+    // Fee pressure and packages
+    // =======================================================================
+    async function applyFeePressure() {
+      const btn = document.getElementById('pressureBtn');
+      btn.disabled = true;
+      showResult('pressureResult', 'Filling the mempool...');
+      try {
+        const result = await api('/mempool/pressure', {
+          method: 'POST',
+          body: JSON.stringify({
+            feeRate: parseFloat(document.getElementById('pressureFeeRate').value),
+            blocks: parseInt(document.getElementById('pressureBlocks').value, 10)
+          })
+        });
+        showResult('pressureResult', 'Added ' + result.transactions + ' transactions paying ' + result.feesBtc + ' BTC in fees. ' + result.note);
+        loadMempoolInfo();
+        loadMempoolTxs();
+        refreshAll();
+      } catch (e) {
+        showResult('pressureResult', e.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function submitPackage() {
+      const rawtxs = document.getElementById('packageTxs').value.split(/\s+/).filter(Boolean);
+      if (!rawtxs.length) {
+        showResult('packageResult', 'Please enter at least one raw transaction hex', true);
+        return;
+      }
+      try {
+        const result = await api('/transaction/submitpackage', { method: 'POST', body: JSON.stringify({ rawtxs }) });
+        showResult('packageResult', result, !result.success);
+        refreshStats();
+      } catch (e) {
+        showResult('packageResult', e.message, true);
+      }
+    }
+
+    // =======================================================================
+    // Live events (Logs tab)
+    // =======================================================================
+    const EVENT_VIEW_MAX = 500;
+    let eventStream = null;
+
+    function setEventBadge(text, cls) {
+      const badge = document.getElementById('eventStatusBadge');
+      badge.textContent = text;
+      badge.className = 'badge ' + cls;
+    }
+
+    const EVENT_TEXT = {
+      ready: (d) => 'Listening from height ' + d.height,
+      block: (d) => 'Block ' + d.height + ' connected with ' + d.txCount + ' transaction(s)  ' + d.hash,
+      block_disconnected: (d) => 'Block ' + d.height + ' disconnected  ' + d.hash,
+      reorg: (d) => 'Reorg of ' + d.depth + ' block(s) back to height ' + d.forkHeight,
+      tx: (d) => 'Transaction entered the mempool' + (d.feeRate !== undefined ? ' at ' + d.feeRate + ' sat/vB' : '') + '  ' + d.txid,
+      tx_removed: (d) => 'Transaction left the mempool unmined  ' + d.txid,
+      resync: (d) => d.reason + '. Some events may be missing.'
+    };
+
+    function startEventStream() {
+      stopEventStream();
+      const out = document.getElementById('eventOutput');
+      out.textContent = '';
+      setEventBadge('connecting', 'badge-warning');
+      eventStream = new EventSource(API_BASE + '/events?' + apiTokenQuery().slice(1));
+      eventStream.onopen = () => setEventBadge('live', 'badge-success');
+      // EventSource retries dropped connections itself, but gives up on an HTTP error.
+      eventStream.onerror = () => {
+        const gaveUp = eventStream && eventStream.readyState === EventSource.CLOSED;
+        setEventBadge(gaveUp ? 'unavailable' : 'reconnecting', gaveUp ? 'badge-danger' : 'badge-warning');
+      };
+      for (const [type, describe] of Object.entries(EVENT_TEXT)) {
+        eventStream.addEventListener(type, (e) => {
+          const d = JSON.parse(e.data);
+          const row = document.createElement('div');
+          row.className = 'log-line' + (type === 'reorg' || type === 'resync' ? ' log-warn' : type === 'ready' ? ' log-meta' : '');
+          row.textContent = '[' + new Date(d.time || Date.now()).toLocaleTimeString() + '] ' + describe(d);
+          const stick = nearBottom(out);
+          out.appendChild(row);
+          while (out.childElementCount > EVENT_VIEW_MAX) out.removeChild(out.firstChild);
+          if (stick) out.scrollTop = out.scrollHeight;
+        });
+      }
+    }
+
+    function stopEventStream() {
+      if (eventStream) { eventStream.close(); eventStream = null; }
+      setEventBadge('idle', 'badge-warning');
+    }
+
+    window.addEventListener('beforeunload', () => { stopLogStream(); stopEventStream(); });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         stopLogStream();
+        stopEventStream();
       } else if (logStreamStarted && document.getElementById('tab-logs').classList.contains('active')) {
         startLogStream();
+        startEventStream();
       }
     });
   </script>

@@ -119,6 +119,7 @@ privateRouter.get('/connection', asyncHandler(async (req, res) => {
     zmq: {
       rawblock: cfg.ZMQ_RAWBLOCK || `tcp://${cfg.RPC_HOST}:28332`,
       rawtx: cfg.ZMQ_RAWTX || `tcp://${cfg.RPC_HOST}:28333`,
+      sequence: cfg.ZMQ_SEQUENCE,
       publishedToHost: false
     },
     recipes: {
@@ -127,6 +128,9 @@ privateRouter.get('/connection', asyncHandler(async (req, res) => {
       mine: `curl -sX POST ${base}/api/mine -H 'Content-Type: application/json' -d '{"blocks":1}'`,
       waitBlock: `curl -s "${base}/api/wait/height/<height>?timeout=30"`,
       reorg: `curl -sX POST ${base}/api/chain/reorg -H 'Content-Type: application/json' -d '{"depth":2,"includeMempool":false}'`,
+      events: `curl -sN "${base}/api/events"`,
+      advanceTime: `curl -sX POST ${base}/api/time -H 'Content-Type: application/json' -d '{"advanceSeconds":86400,"mine":6}'`,
+      feePressure: `curl -sX POST ${base}/api/mempool/pressure -H 'Content-Type: application/json' -d '{"feeRate":50}'`,
       logs: `curl -s "${base}/api/logs/bitcoind?lines=50"`,
       anyRpc: `curl -sX POST ${base}/api/rpc -H 'Content-Type: application/json' -d '{"method":"getblockchaininfo","params":[]}'`
     }

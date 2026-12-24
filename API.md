@@ -111,6 +111,94 @@ Long-poll until the condition is met. Always HTTP 200; read `satisfied` and `tim
 `timeout` is in seconds and is clamped rather than rejected (`timeoutClamped` tells you when).
 `wait/tx` works for any transaction, not just wallet ones, because the node runs with `txindex`.
 
+### `GET /api/events`
+
+Follow the chain and the mempool live over server-sent events, instead of polling or chaining
+wait calls.
+
+```bash
+curl -sN "http://localhost:3000/api/events"
+curl -sN "http://localhost:3000/api/events?types=block,reorg"
+```
+
+| Event | Sent when | Useful fields |
+| --- | --- | --- |
+| `ready` | The stream is live | `height`, `bestBlockHash` |
+| `block` | A block connects | `hash`, `height`, `txids`, `medianTime` |
+| `block_disconnected` | A block is removed from the chain | `hash`, `height` |
+| `reorg` | The first replacement block connects | `depth`, `forkHeight`, `oldTip`, `disconnectedBlocks` |
+| `tx` | A transaction enters the mempool | `txid`, `vsize`, `feeSats`, `feeRate` |
+| `tx_removed` | A transaction leaves the mempool without being mined | `txid` |
+| `resync` | Events were missed | `reason` |
+
+Events are not replayed, so after a reconnect or a `resync`, read the current state again. The fee
+fields of `tx` are left out when the transaction is already gone or the stream is far behind.
+
+The feed comes from Bitcoin Core's `zmqpubsequence`. With an external node, enable that option and
+set `BITCOIN_ZMQ_SEQUENCE`. The endpoint answers 503 when the feed is unreachable.
+
+### `POST /api/time`
+
+Move the node's clock forward, to test timelocks and expiries without waiting.
+
+```bash
+# A week ahead, with enough blocks for timelocks to see it
+curl -sX POST http://localhost:3000/api/time \
+  -H 'Content-Type: application/json' -d '{"advanceSeconds":604800,"mine":6}'
+
+curl -s http://localhost:3000/api/time
+curl -sX POST http://localhost:3000/api/time/reset
+```
+
+Pass `advanceSeconds`, or `to` with a Unix timestamp. The clock then stays at that moment until you
+move or reset it.
+
+- **Timelocks do not look at the clock.** They compare against the median time of the last 11
+  blocks, so it takes 6 blocks at the new time before they mature.
+- **Going back needs a chain that allows it.** A block may be at most 2 hours ahead of the clock.
+  Once blocks were mined further ahead than that, `/api/time/reset` answers 409 until they are
+  disconnected with `/api/chain/reorg` or `/api/chain/reset`.
+- **Transactions expire from the mempool after 2 weeks**, on the node's clock.
+- After a restart, a chain that is ahead of real time resumes at the time of its newest block.
+  This is handled by the bundled compose file. An external node needs `-mocktime` to start again.
+
+### `POST /api/mempool/pressure`
+
+Fill the mempool, to see how a wallet behaves when block space is scarce.
+
+```bash
+curl -sX POST http://localhost:3000/api/mempool/pressure \
+  -H 'Content-Type: application/json' -d '{"feeRate":50,"blocks":2}'
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `feeRate` | required | sat/vB to compete with, from 5 to 1000 |
+| `blocks` | `1` | How many blocks to fill, up to 5 |
+
+A transaction paying less than `feeRate` waits for `blocks` blocks and confirms in the next one. One
+paying at least 10% more confirms right away. Fee estimates follow the filler too, on Bitcoin Core 32
+or later.
+
+It mines one block first, holding only the transaction that funds the filler, so your own pending
+transactions stay pending. The wallet pays the fees: about 1 BTC for 2 blocks at 50 sat/vB. Mine
+`blocks + 1` blocks to clear it. Needs Bitcoin Core 30 or later.
+
+The faucet pays 1 sat/vB unless told otherwise, so it does not confirm while there is pressure.
+
+### `POST /api/transaction/submitpackage`
+
+Submit parents and their child together, so that the child can pay for parents that would be
+refused on their own.
+
+```bash
+curl -sX POST http://localhost:3000/api/transaction/submitpackage \
+  -H 'Content-Type: application/json' -d '{"rawtxs":["<parent hex>","<child hex>"]}'
+```
+
+Parents come first and the child last. Check `success` in the response: Bitcoin Core answers
+normally even when it refuses the package, with the reason under `tx-results`.
+
 ### `GET /api/status` and `GET /api/connection`
 
 `status` is one call for chain, mempool, wallet, node, electrs and auto-mine state. It always
@@ -214,9 +302,12 @@ back to `importdescriptors` automatically, and the response says which path it t
 | `LOG_RPC` | `true` | Log every RPC call to stdout |
 | `LOG_BUFFER_SIZE` | `2000` | Entries kept in the in-memory log buffers |
 | `MAX_LOG_STREAMS` | `8` | Concurrent SSE log streams |
+| `MAX_EVENT_STREAMS` | `16` | Concurrent `/api/events` streams |
+| `BITCOIN_ZMQ_SEQUENCE` | `tcp://<rpc host>:28334` | Bitcoin Core's `zmqpubsequence` endpoint |
 | `RPC_TIMEOUT_MS` | `0` (off) | Default timeout for RPC calls |
 | `FAUCET_MAX_BOOTSTRAP_BLOCKS` | `600` | Cap on faucet auto-mining |
 | `REORG_MAX_DEPTH` | `100` | Cap on reorg depth |
+| `PRESSURE_MAX_BLOCKS` | `5` | Cap on how many blocks fee pressure may fill |
 | `WAIT_MAX_TIMEOUT_SECONDS` | `120` | Cap on wait endpoint timeouts |
 
 ## Checking it yourself

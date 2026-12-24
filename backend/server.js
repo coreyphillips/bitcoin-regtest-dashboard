@@ -26,6 +26,8 @@ const { apiNotFound, errorHandler } = require('./lib/http');
 const metaRoutes = require('./routes/meta');
 const logsRoutes = require('./routes/logs');
 const driverRoutes = require('./routes/driver');
+const eventsRoutes = require('./routes/events');
+const simulateRoutes = require('./routes/simulate');
 
 const ELECTRS_HOST = cfg.ELECTRS_HOST;
 const ELECTRS_PORT = cfg.ELECTRS_PORT;
@@ -50,6 +52,8 @@ app.use('/api', requireToken);
 app.use('/api', metaRoutes.privateRouter);
 app.use('/api', logsRoutes);
 app.use('/api', driverRoutes);
+app.use('/api', eventsRoutes);
+app.use('/api', simulateRoutes);
 
 // Get blockchain info
 app.get('/api/blockchain/info', async (req, res) => {

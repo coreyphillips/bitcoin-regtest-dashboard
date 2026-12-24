@@ -40,6 +40,7 @@ module.exports = {
   P2P_PORT: process.env.BITCOIN_P2P_PORT || '18444',
   ZMQ_RAWBLOCK: process.env.BITCOIN_ZMQ_RAWBLOCK || '',
   ZMQ_RAWTX: process.env.BITCOIN_ZMQ_RAWTX || '',
+  ZMQ_SEQUENCE: process.env.BITCOIN_ZMQ_SEQUENCE || `tcp://${process.env.BITCOIN_RPC_HOST || 'bitcoin'}:28334`,
 
   ELECTRS_HOST: process.env.ELECTRS_HOST || 'electrs',
   ELECTRS_PORT: process.env.ELECTRS_PORT || '50001',
@@ -55,9 +56,11 @@ module.exports = {
   LOG_RPC: boolEnv('LOG_RPC', true),
   LOG_BUFFER_SIZE: intEnv('LOG_BUFFER_SIZE', 2000),
   MAX_LOG_STREAMS: intEnv('MAX_LOG_STREAMS', 8),
+  MAX_EVENT_STREAMS: intEnv('MAX_EVENT_STREAMS', 16),
 
   RPC_TIMEOUT_MS: intEnv('RPC_TIMEOUT_MS', 0), // 0 = no timeout, i.e. previous behavior
   FAUCET_MAX_BOOTSTRAP_BLOCKS: intEnv('FAUCET_MAX_BOOTSTRAP_BLOCKS', 600),
   REORG_MAX_DEPTH: intEnv('REORG_MAX_DEPTH', 100),
+  PRESSURE_MAX_BLOCKS: intEnv('PRESSURE_MAX_BLOCKS', 5),
   WAIT_MAX_TIMEOUT_SECONDS: intEnv('WAIT_MAX_TIMEOUT_SECONDS', 120)
 };

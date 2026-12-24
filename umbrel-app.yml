@@ -4,7 +4,7 @@ name: Bitcoin Regtest Dashboard
 tagline: Development toolkit for Bitcoin regtest
 icon: https://raw.githubusercontent.com/coreyphillips/bitcoin-regtest-dashboard/main/icon.svg
 category: bitcoin
-version: "1.1.1"
+version: "1.2.0"
 port: 3000
 description: >-
   A self-contained development dashboard with its own Bitcoin Core regtest node and Electrs instance. No external dependencies required.
@@ -34,7 +34,9 @@ description: >-
 
   - PSBT support
 
-  - Live log viewer for Bitcoin Core and the dashboard
+  - Time travel, fee pressure and package submission for testing wallets
+
+  - Live events and a live log viewer for Bitcoin Core and the dashboard
 
   - Documented local HTTP API with an OpenAPI spec, so test suites and AI agents can drive the network
 
@@ -55,11 +57,19 @@ gallery:
 releaseNotes: >-
   - Upgraded Bitcoin Core from v31.1 to v32.1
 
+  - Added time travel: move the node's clock forward to test timelocks and expiries
+
+  - Added fee pressure: fill the mempool at a chosen fee rate to see how a wallet copes with congestion
+
+  - Added package submission, for testing child-pays-for-parent
+
+  - Added a live event stream of blocks, reorgs and mempool transactions, in the Logs tab and at /api/events
+
   - Fixed recent blocks being lost when the app is restarted
 
-  - PSBTs are now created as version 2 by default, following the new Bitcoin Core default
-
   - Fixed the API's wait for transaction endpoint so that confirmations=0 returns as soon as the transaction is in the mempool
+
+  - PSBTs are now created as version 2 by default, following the new Bitcoin Core default
 dependencies: []
 path: ""
 defaultUsername: ""
