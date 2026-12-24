@@ -10,7 +10,7 @@
 services:
   # Bitcoin Core in regtest mode (uses cookie auth)
   bitcoin:
-    image: ghcr.io/getumbrel/docker-bitcoind:v31.1
+    image: ghcr.io/getumbrel/docker-bitcoind:v32.1
     restart: unless-stopped
     entrypoint: ["/bin/sh", "-c"]
     command:
