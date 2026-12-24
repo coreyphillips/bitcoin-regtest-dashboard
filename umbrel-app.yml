@@ -55,6 +55,8 @@ gallery:
 releaseNotes: >-
   - Upgraded Bitcoin Core from v31.1 to v32.1
 
+  - Fixed recent blocks being lost when the app is restarted
+
   - PSBTs are now created as version 2 by default, following the new Bitcoin Core default
 
   - Fixed the API's wait for transaction endpoint so that confirmations=0 returns as soon as the transaction is in the mempool
