@@ -10,8 +10,9 @@
 services:
   # Bitcoin Core in regtest mode (uses cookie auth)
   bitcoin:
-    image: ghcr.io/getumbrel/docker-bitcoind:v31.1
+    image: ghcr.io/getumbrel/docker-bitcoind:v32.1
     restart: unless-stopped
+    stop_grace_period: 1m
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
@@ -28,6 +29,9 @@ services:
           -zmqpubrawblock=tcp://0.0.0.0:28332 \
           -zmqpubrawtx=tcp://0.0.0.0:28333 &
         BITCOIND_PID=$$!
+        # Docker signals this shell, not bitcoind. Pass it on, otherwise bitcoind is
+        # killed before it saves the chain and recent blocks are lost on restart.
+        trap 'kill -TERM $$BITCOIND_PID 2>/dev/null' TERM INT
         # Wait for cookie file and make directory + file readable
         while [ ! -f /data/.bitcoin/regtest/.cookie ]; do sleep 1; done
         chmod 755 /data/.bitcoin/regtest
@@ -48,7 +52,10 @@ services:
           sleep 5
         done &
         # Keep container running by waiting on bitcoind
-        wait $$BITCOIND_PID
+        # A signal interrupts wait, so keep waiting until bitcoind has really exited
+        wait $$BITCOIND_PID; EXIT_CODE=$$?
+        while kill -0 $$BITCOIND_PID 2>/dev/null; do wait $$BITCOIND_PID; EXIT_CODE=$$?; done
+        exit $$EXIT_CODE
     volumes:
       - bitcoin_data:/data/.bitcoin
     # Ports only exposed internally via Docker network (no host binding to avoid conflicts)

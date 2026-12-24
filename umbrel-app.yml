@@ -4,7 +4,7 @@ name: Bitcoin Regtest Dashboard
 tagline: Development toolkit for Bitcoin regtest
 icon: https://raw.githubusercontent.com/coreyphillips/bitcoin-regtest-dashboard/main/icon.svg
 category: bitcoin
-version: "1.1.0"
+version: "1.1.1"
 port: 3000
 description: >-
   A self-contained development dashboard with its own Bitcoin Core regtest node and Electrs instance. No external dependencies required.
@@ -53,19 +53,13 @@ gallery:
   - https://raw.githubusercontent.com/coreyphillips/bitcoin-regtest-dashboard/main/gallery/screenshot3.png
   - https://raw.githubusercontent.com/coreyphillips/bitcoin-regtest-dashboard/main/gallery/screenshot4.png
 releaseNotes: >-
-  - Added a documented local HTTP API so test suites, scripts and AI agents can drive the regtest network from other apps
+  - Upgraded Bitcoin Core from v31.1 to v32.1
 
-  - Added a Logs tab that tails Bitcoin Core and dashboard logs live, with filtering and debug category control
+  - Fixed recent blocks being lost when the app is restarted
 
-  - Added an API tab with connection details, copyable commands and a searchable endpoint reference
+  - PSBTs are now created as version 2 by default, following the new Bitcoin Core default
 
-  - Added a faucet endpoint that funds an address and confirms it in one call, mining first when the wallet has no mature balance
-
-  - Added reorg and long-polling wait endpoints for testing how wallets handle chain changes
-
-  - Added optional bearer token auth, off by default
-
-  - Upgraded Bitcoin Core to v31.1
+  - Fixed the API's wait for transaction endpoint so that confirmations=0 returns as soon as the transaction is in the mempool
 dependencies: []
 path: ""
 defaultUsername: ""
